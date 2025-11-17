@@ -182,6 +182,9 @@ if __name__ == "__main__":
     parser.add_argument("--teacher-forcing-jsonl", type=str, default=None)
     # max_memory
     parser.add_argument("--max-memory", type=int, default=45)
+    # max_input_length (to avoid OOM)
+    parser.add_argument("--max-input-length", type=int, default=1900, 
+                        help="Skip samples with input length exceeding this value to avoid OOM errors")
     
 
     args = parser.parse_args()
@@ -227,6 +230,7 @@ if __name__ == "__main__":
                 teacher_forcing_dict[data['data_index']] = data['model_completion_ids']
 
     to_save_list = []
+    skipped_samples = []
     extra_prompt_length = len(llm.tokenizer(f"\n#{data_response_names[args.data_type]}#:")['input_ids']) - 1
     for idx in tqdm(range(len(list_data_dict))):
         sample = list_data_dict[idx]
@@ -234,6 +238,20 @@ if __name__ == "__main__":
         teacher_forcing_ids = torch.tensor([teacher_forcing_dict[sample['data_index']]], device=device) \
                                 if args.teacher_forcing_jsonl is not None else None
         input_text = build_prompt(sample['context'], f"\n#{data_response_names[args.data_type]}#:", data_type=args.data_type)
+        
+        # Check input length to avoid OOM errors
+        input_ids = llm.tokenizer(input_text, return_tensors="pt").input_ids
+        input_length = input_ids.shape[-1]
+        
+        if input_length > args.max_input_length:
+            print(f"\nSkipping sample {idx} (data_index={sample['data_index']}) - input length {input_length} exceeds {args.max_input_length} tokens")
+            skipped_samples.append({
+                'sample_idx': idx,
+                'data_index': sample['data_index'],
+                'input_length': input_length
+            })
+            continue
+        
         generate_kwargs = dict(max_new_tokens=args.max_new_tokens, 
                                do_sample=args.do_sample, top_p=args.top_p, top_k=args.top_k, 
                                temperature=args.temperature, mode=mode, 
@@ -269,3 +287,18 @@ if __name__ == "__main__":
         to_save_list.append(to_save)
 
     torch.save(to_save_list, args.output_path)
+    
+    # Report skipped samples
+    if len(skipped_samples) > 0:
+        print(f"\n{'='*60}")
+        print(f"Skipped {len(skipped_samples)} samples out of {len(list_data_dict)} due to long input length")
+        print(f"Processed {len(to_save_list)} samples successfully")
+        
+        # Save skipped samples info
+        skipped_output_path = args.output_path.replace('.pt', '_skipped.json')
+        with open(skipped_output_path, 'w') as f:
+            json.dump(skipped_samples, f, indent=2)
+        print(f"Skipped samples info saved to: {skipped_output_path}")
+        print(f"{'='*60}")
+    else:
+        print(f"\nAll {len(to_save_list)} samples processed successfully!")

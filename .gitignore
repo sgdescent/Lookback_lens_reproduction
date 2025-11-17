@@ -1,0 +1,58 @@
+# Data files - DO NOT COMMIT
+*.jsonl
+*.pt
+*.pkl
+*.json
+*.csv
+
+# Large model files
+lookback-ratio-*.pt
+anno-*.jsonl
+
+# Logs and outputs
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Transformers cache
+transformers-*/
+.cache/
+
+# Classifier models (comment out if you want to commit these)
+classifier_*.pkl
+classifiers/*.pkl
+
+# Error analysis outputs
+error_analysis_*.json
+
+# Temporary files
+*.tmp
+*.bak
+

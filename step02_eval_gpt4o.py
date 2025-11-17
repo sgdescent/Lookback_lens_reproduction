@@ -117,13 +117,13 @@ def load_nq_open(file_path, parallel=False, total_shard=8, shard_id=0, debug=Fal
     return list_data_dict
 
 # Function to evaluate responses using GPT-4o
-def evaluate_response(document, gt_response, response, tokenizer, data_type='summarization', debug=False):
+def evaluate_response(client, document, gt_response, response, tokenizer, data_type='summarization', debug=False):
     prompt = f"{eval_prompt_before[data_type]}\n\n#Document#: {document}\n\n#Ground Truth {data_response_names_gt[data_type]}#: {gt_response}\n\n#Proposed {data_response_names[data_type]}#: {response}\n\n{eval_prompt_after[data_type]}"
     
     # Calculate input token usage
     input_token_usage = len(tokenizer.encode(prompt))
 
-    response = openai.chat.completions.create(
+    response = client.chat.completions.create(
         model='gpt-4o-2024-05-13',
         messages=[
             {"role": "system", "content": "You are a helpful assistant."},
@@ -131,6 +131,11 @@ def evaluate_response(document, gt_response, response, tokenizer, data_type='sum
         ]
     )
     text = response.choices[0].message.content
+    
+    # Check if text is None or empty
+    if text is None:
+        text = ""
+        print("Warning: GPT-4 API returned None for response content", flush=True)
     
     # Calculate output token usage
     output_token_usage = len(tokenizer.encode(text))
@@ -176,7 +181,7 @@ def evaluate_response(document, gt_response, response, tokenizer, data_type='sum
     
     return decision, text, problematic_spans, cost
 
-def main(hyp_path, ref_path, output_path, limit=None):
+def main(hyp_path, ref_path, output_path, api_key, limit=None):
     # Load jsonl files
     if not 'nq' in ref_path:
         data_type = 'summarization'
@@ -192,13 +197,16 @@ def main(hyp_path, ref_path, output_path, limit=None):
         # Extract summaries
         responses = [value for item in response_data for value in item.values()]
     else:
-        response_data = torch.load(hyp_path)
+        response_data = torch.load(hyp_path, weights_only=False)
         if limit is not None:
             response_data = response_data[:limit]
         responses = [item['model_completion'] for item in response_data]
 
-    # Initialize OpenAI API key
-    openai.api_key = os.getenv("OPENAI_API_KEY")
+    # Initialize OpenAI client
+    client = openai.OpenAI(
+        api_key=api_key,
+        base_url="https://ai-gateway.andrew.cmu.edu"
+    )
 
     # Initialize tokenizer
     tokenizer = tiktoken.get_encoding("o200k_base")
@@ -230,7 +238,7 @@ def main(hyp_path, ref_path, output_path, limit=None):
             if idx in done_dict:
                 fw.write(json.dumps(done_dict[idx]) + '\n')
                 continue
-            decision, gpt4_explanation, problematic_spans, cost = evaluate_response(document, gt_response, response, tokenizer, data_type=data_type, debug=True)
+            decision, gpt4_explanation, problematic_spans, cost = evaluate_response(client, document, gt_response, response, tokenizer, data_type=data_type, debug=True)
             results.append({'index': idx, 'document': document.strip(), 'ground_truth': gt_response.strip(), 'response': response, 'decision': decision, 'gpt4_explanation': gpt4_explanation, 'problematic_spans': problematic_spans, 'cost': cost})
             fw.write(json.dumps({'index': idx, 'document': document.strip(), 'ground_truth': gt_response.strip(), 'response': response, 'decision': decision, 'gpt4_explanation': gpt4_explanation, 'problematic_spans': problematic_spans, 'cost': cost}) + '\n')
             fw.flush()
@@ -253,8 +261,9 @@ if __name__ == "__main__":
     parser.add_argument('--hyp', type=str, required=True, help='Path to the hypothesis jsonl file')
     parser.add_argument('--ref', type=str, required=True, help='Path to the reference jsonl file')
     parser.add_argument('--out', type=str, required=True, help='Path to the output jsonl file')
+    parser.add_argument('--api_key', type=str, required=True, help='OpenAI API key')
     parser.add_argument('--limit', type=int, default=None, help='Limit the number of samples to evaluate')
 
     args = parser.parse_args()
-    main(args.hyp, args.ref, args.out, args.limit)
-    # Usage: OPENAI_API_KEY=[your_key] python step02_eval_gpt4o.py --hyp data/hypothesis_from_step01.pt--ref data/gold_data.jsonl --out data/anno_output.jsonl    
+    main(args.hyp, args.ref, args.out, args.api_key, args.limit)
+    # Usage: python step02_eval_gpt4o.py --hyp data/hypothesis_from_step01.pt --ref data/gold_data.jsonl --out data/anno_output.jsonl --api_key sk-p_WSaKAD53IiKjvNBbEVUw    
